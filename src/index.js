@@ -1,0 +1,307 @@
+require('dotenv').config();
+const http = require('http');
+const crypto = require('crypto');
+const { URL } = require('url');
+const { WebSocketServer } = require('ws');
+
+const HOST = (process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
+const PORT = parseInt(process.env.PORT || '9339', 10) || 9339;
+const RELAY_SECRET = (process.env.RELAY_SECRET || '').trim();
+const RELAY_ADMIN_TOKEN = (process.env.RELAY_ADMIN_TOKEN || '').trim();
+
+const BACKENDS = new Map(); // mount -> { mount, name, ws, remoteIp, connectedTs, requestsTotal, bytesForwarded, pending }
+
+function normMount(raw) {
+  const m = '/' + String(raw || '').trim().replace(/^\/+|\/+$/g, '');
+  return m === '/' ? '/' : m;
+}
+
+function parseCookies(cookieHdr) {
+  const out = {};
+  if (!cookieHdr) return out;
+  for (const part of String(cookieHdr).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function matchBackend(reqUrl, headers) {
+  const path = reqUrl.pathname || '/';
+  const prefixes = [...BACKENDS.keys()].filter((k) => k !== '/').sort((a, b) => b.length - a.length);
+  for (const pref of prefixes) {
+    if (path === pref || path.startsWith(pref + '/')) {
+      return { backend: BACKENDS.get(pref), strippedPath: path.slice(pref.length) || '/', mount: pref };
+    }
+  }
+  const cookies = parseCookies(headers.cookie);
+  const cm = normMount(cookies.relay_mount || '');
+  if (cm !== '/' && BACKENDS.has(cm)) {
+    return { backend: BACKENDS.get(cm), strippedPath: path, mount: cm };
+  }
+  const ref = String(headers.referer || '');
+  if (ref) {
+    for (const pref of prefixes) {
+      if (ref.includes('/' + pref.slice(1) + '/') || ref.replace(/\/+$/, '').endsWith(pref)) {
+        return { backend: BACKENDS.get(pref), strippedPath: path, mount: pref };
+      }
+    }
+  }
+  if (BACKENDS.has('/')) return { backend: BACKENDS.get('/'), strippedPath: path, mount: '/' };
+  return { backend: null, strippedPath: path, mount: '' };
+}
+
+const DASHBOARD_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ludus Multi-Path Reverse Relay</title>
+<style>
+body{margin:0;background:#060913;color:#e2e8f0;font-family:system-ui,Segoe UI,sans-serif;padding:20px}
+.wrap{max-width:860px;margin:0 auto}
+.card{background:#0f172a;border:1px solid rgba(56,189,248,.22);border-radius:14px;padding:16px;margin-bottom:14px}
+h1{margin:0 0 6px;font-size:20px}
+.muted{color:#94a3b8;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+input,button{padding:9px 11px;border-radius:9px;border:1px solid rgba(148,163,184,.25);background:#020617;color:#f8fafc;font-size:13px}
+button{background:#0284c7;border-color:#38bdf8;font-weight:700;cursor:pointer}
+pre{background:#020617;padding:12px;border-radius:10px;overflow:auto;font-size:12.5px;border:1px solid rgba(148,163,184,.18)}
+.item{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid rgba(148,163,184,.14);gap:8px;flex-wrap:wrap}
+.badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(16,185,129,.18);color:#34d399;border:1px solid rgba(16,185,129,.35)}
+a{color:#38bdf8}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>🌐 Ludus Multi-Path Reverse Relay</h1>
+    <div class="muted">Forward any private server (without port forwarding) through this Relay's IP &amp; Port under custom paths like <code>/ludus</code>, <code>/bot2</code>, or <code>/</code>.</div>
+  </div>
+  <div class="card">
+    <strong>🔌 Connected Backend Servers</strong>
+    <div id="list" class="muted" style="margin-top:8px">Loading...</div>
+  </div>
+  <div class="card">
+    <strong>🛠️ Backend .env Config Generator</strong>
+    <div class="muted">Paste these lines into your backend server's <code>.env</code> (e.g. Ludus Notifier) so it connects here automatically:</div>
+    <div class="row">
+      <input id="gName" value="Ludus Main" placeholder="Server Name">
+      <input id="gMount" value="/ludus" placeholder="Mount path (e.g. / or /ludus)">
+      <input id="gSec" placeholder="RELAY_SECRET">
+      <button onclick="gen()">Generate .env</button>
+    </div>
+    <pre id="out"></pre>
+  </div>
+</div>
+<script>
+async function load(){
+  try{
+    const r = await fetch('/_relay/status');
+    const d = await r.json();
+    const list = document.getElementById('list');
+    if(!d.backends.length){ list.innerHTML = '<div class="muted">No backend servers connected yet.</div>'; return; }
+    list.innerHTML = d.backends.map(b => \`
+      <div class="item">
+        <div><strong>\${b.name}</strong> • <a href="\${b.mount === '/' ? '/' : b.mount + '/'}" target="_blank">\${b.mount}</a><div class="muted">From \${b.remote_ip} • Uptime \${b.uptime_sec}s • \${b.requests_total} reqs</div></div>
+        <span class="badge">ONLINE</span>
+      </div>\`).join('');
+  }catch(e){ document.getElementById('list').textContent = 'Auth required or offline'; }
+}
+function gen(){
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const mount = document.getElementById('gMount').value.trim() || '/';
+  const name = document.getElementById('gName').value.trim() || 'Backend';
+  const sec = document.getElementById('gSec').value.trim() || '<YOUR_RELAY_SECRET>';
+  document.getElementById('out').textContent =
+\`RELAY_ENABLED=true
+RELAY_URL=\${proto}//\${location.host}/_relay/connect
+RELAY_SECRET=\${sec}
+RELAY_MOUNT_PATH=\${mount}
+RELAY_NAME=\${name}\`;
+}
+gen(); load(); setInterval(load, 5000);
+</script>
+</body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (u.pathname === '/_relay/status') {
+    if (RELAY_ADMIN_TOKEN) {
+      const tok = req.headers['x-relay-admin'] || u.searchParams.get('token') || '';
+      if (tok !== RELAY_ADMIN_TOKEN) {
+        res.writeHead(401, { 'Content-Type': 'text/plain' });
+        return res.end('Admin token required');
+      }
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const backends = [...BACKENDS.values()].map((b) => ({
+      mount: b.mount,
+      name: b.name,
+      remote_ip: b.remoteIp,
+      uptime_sec: Math.max(0, now - b.connectedTs),
+      requests_total: b.requestsTotal,
+      bytes_forwarded: b.bytesForwarded,
+    }));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, port: PORT, backends }));
+  }
+  if (u.pathname === '/_relay' || u.pathname === '/_relay/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(DASHBOARD_HTML);
+  }
+
+  const { backend, strippedPath, mount } = matchBackend(u, req.headers);
+  if (!backend || backend.ws.readyState !== 1) {
+    if (u.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(DASHBOARD_HTML);
+    }
+    res.writeHead(502, { 'Content-Type': 'text/plain' });
+    return res.end(`No backend connected for path '${u.pathname}'. Open /_relay for status.`);
+  }
+
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const rid = crypto.randomBytes(16).toString('hex');
+    const bodyBuf = Buffer.concat(chunks);
+    const hdrs = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (!['host', 'connection', 'transfer-encoding', 'content-length'].includes(k.toLowerCase())) {
+        hdrs[k] = Array.isArray(v) ? v.join(', ') : String(v);
+      }
+    }
+    hdrs['X-Forwarded-For'] = req.socket.remoteAddress || '';
+    hdrs['X-Relay-Mount'] = mount;
+
+    const timer = setTimeout(() => {
+      if (backend.pending.has(rid)) {
+        backend.pending.delete(rid);
+        if (!res.headersSent) {
+          res.writeHead(504, { 'Content-Type': 'text/plain' });
+          res.end('Relay backend timed out.');
+        } else {
+          res.end();
+        }
+      }
+    }, 35000);
+
+    backend.pending.set(rid, { res, mount, timer, headersSent: false });
+    backend.requestsTotal += 1;
+
+    req.on('close', () => {
+      const p = backend.pending.get(rid);
+      if (p) {
+        clearTimeout(p.timer);
+        backend.pending.delete(rid);
+      }
+    });
+
+    backend.ws.send(JSON.stringify({
+      type: 'req',
+      id: rid,
+      method: req.method || 'GET',
+      path: strippedPath,
+      query: u.search ? u.search.slice(1) : '',
+      headers: hdrs,
+      body_b64: bodyBuf.length ? bodyBuf.toString('base64') : '',
+    }));
+  });
+});
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+
+server.on('upgrade', (req, socket, head) => {
+  const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (u.pathname !== '/_relay/connect') {
+    socket.destroy();
+    return;
+  }
+  const secret = String(req.headers['x-relay-secret'] || u.searchParams.get('secret') || '');
+  if (RELAY_SECRET && secret !== RELAY_SECRET) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const mount = normMount(req.headers['x-relay-mount'] || u.searchParams.get('mount') || '/');
+    const name = String(req.headers['x-relay-name'] || u.searchParams.get('name') || mount).trim();
+    const old = BACKENDS.get(mount);
+    if (old && old.ws && old.ws.readyState === 1) {
+      try { old.ws.close(4001, 'Replaced'); } catch (_) {}
+    }
+    const backend = {
+      mount,
+      name,
+      ws,
+      remoteIp: req.socket.remoteAddress || '',
+      connectedTs: Math.floor(Date.now() / 1000),
+      requestsTotal: 0,
+      bytesForwarded: 0,
+      pending: new Map(),
+    };
+    BACKENDS.set(mount, backend);
+    console.log(`[relay] Connected backend '${name}' at mount '${mount}' from ${backend.remoteIp}`);
+
+    ws.on('message', (raw) => {
+      let data;
+      try { data = JSON.parse(raw.toString()); } catch (_) { return; }
+      const rid = String(data.id || '');
+      const item = backend.pending.get(rid);
+      if (!item) return;
+      if (data.type === 'resp_start') {
+        clearTimeout(item.timer);
+        const outHdrs = {};
+        for (const [k, v] of Object.entries(data.headers || {})) {
+          if (!['transfer-encoding', 'content-length', 'connection'].includes(k.toLowerCase())) {
+            outHdrs[k] = v;
+          }
+        }
+        if (item.mount !== '/') {
+          const prev = outHdrs['set-cookie'] || outHdrs['Set-Cookie'];
+          const ck = `relay_mount=${encodeURIComponent(item.mount)}; Path=/; Max-Age=86400; SameSite=Lax`;
+          outHdrs['Set-Cookie'] = prev ? (Array.isArray(prev) ? [...prev, ck] : [prev, ck]) : ck;
+        }
+        item.headersSent = true;
+        item.res.writeHead(Number(data.status || 200), outHdrs);
+      } else if (data.type === 'resp_chunk') {
+        if (data.b64) {
+          const buf = Buffer.from(data.b64, 'base64');
+          backend.bytesForwarded += buf.length;
+          item.res.write(buf);
+        }
+      } else if (data.type === 'resp_end') {
+        clearTimeout(item.timer);
+        backend.pending.delete(rid);
+        item.res.end();
+      } else if (data.type === 'resp_err') {
+        clearTimeout(item.timer);
+        backend.pending.delete(rid);
+        if (!item.res.headersSent) {
+          item.res.writeHead(502, { 'Content-Type': 'text/plain' });
+          item.res.end(`Relay error: ${data.error || 'Backend error'}`);
+        } else {
+          item.res.end();
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      if (BACKENDS.get(mount) === backend) BACKENDS.delete(mount);
+      for (const item of backend.pending.values()) {
+        clearTimeout(item.timer);
+        try {
+          if (!item.res.headersSent) item.res.writeHead(502);
+          item.res.end('Tunnel disconnected');
+        } catch (_) {}
+      }
+      backend.pending.clear();
+      console.log(`[relay] Disconnected backend '${name}' at mount '${mount}'`);
+    });
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`[relay] Multi-Path Reverse Relay listening on http://${HOST}:${PORT}/ (Dashboard: /_relay)`);
+});
