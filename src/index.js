@@ -190,11 +190,13 @@ const server = http.createServer((req, res) => {
     backend.pending.set(rid, { res, mount, timer, headersSent: false });
     backend.requestsTotal += 1;
 
-    req.on('close', () => {
-      const p = backend.pending.get(rid);
-      if (p) {
-        clearTimeout(p.timer);
-        backend.pending.delete(rid);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        const p = backend.pending.get(rid);
+        if (p) {
+          clearTimeout(p.timer);
+          backend.pending.delete(rid);
+        }
       }
     });
 
