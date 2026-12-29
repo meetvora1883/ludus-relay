@@ -37,16 +37,19 @@ function matchBackend(reqUrl, headers) {
       return { backend: BACKENDS.get(pref), strippedPath: path.slice(pref.length) || '/', mount: pref };
     }
   }
-  const cookies = parseCookies(headers.cookie);
-  const cm = normMount(cookies.relay_mount || '');
-  if (cm !== '/' && BACKENDS.has(cm)) {
-    return { backend: BACKENDS.get(cm), strippedPath: path, mount: cm };
-  }
-  const ref = String(headers.referer || '');
-  if (ref) {
-    for (const pref of prefixes) {
-      if (ref.includes('/' + pref.slice(1) + '/') || ref.replace(/\/+$/, '').endsWith(pref)) {
-        return { backend: BACKENDS.get(pref), strippedPath: path, mount: pref };
+  const isAssetOrApi = /^\/(api|shared|web|assets|favicon)(\/|$|\.)/i.test(path);
+  if (isAssetOrApi) {
+    const cookies = parseCookies(headers.cookie);
+    const cm = normMount(cookies.relay_mount || '');
+    if (cm !== '/' && BACKENDS.has(cm)) {
+      return { backend: BACKENDS.get(cm), strippedPath: path, mount: cm };
+    }
+    const ref = String(headers.referer || '');
+    if (ref) {
+      for (const pref of prefixes) {
+        if (ref.includes('/' + pref.slice(1) + '/') || ref.replace(/\/+$/, '').endsWith(pref)) {
+          return { backend: BACKENDS.get(pref), strippedPath: path, mount: pref };
+        }
       }
     }
   }
