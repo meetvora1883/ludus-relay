@@ -56,13 +56,8 @@ function matchBackend(reqUrl, headers) {
       return { backend: BACKENDS.get(pref), strippedPath: path.slice(pref.length) || '/', mount: pref };
     }
   }
-  const isAssetOrApi = /^\/(api|shared|web|assets|favicon)(\/|$|\.)/i.test(path);
+  const isAssetOrApi = /^\/(api|auth|css|js|icons|images|uploads|socket\.io|shared|web|assets|favicon|manifest\.json|service-worker\.js|offline\.html|health)(\/|$|\.)/i.test(path);
   if (isAssetOrApi) {
-    const cookies = parseCookies(headers.cookie);
-    const cm = normMount(cookies.relay_mount || '');
-    if (cm !== '/' && BACKENDS.has(cm)) {
-      return { backend: BACKENDS.get(cm), strippedPath: path, mount: cm };
-    }
     const ref = String(headers.referer || '');
     if (ref) {
       for (const pref of prefixes) {
@@ -70,6 +65,11 @@ function matchBackend(reqUrl, headers) {
           return { backend: BACKENDS.get(pref), strippedPath: path, mount: pref };
         }
       }
+    }
+    const cookies = parseCookies(headers.cookie);
+    const cm = normMount(cookies.relay_mount || '');
+    if (cm !== '/' && BACKENDS.has(cm)) {
+      return { backend: BACKENDS.get(cm), strippedPath: path, mount: cm };
     }
   }
   if (BACKENDS.has('/')) return { backend: BACKENDS.get('/'), strippedPath: path, mount: '/' };
