@@ -138,7 +138,7 @@ a:hover{text-decoration:underline}
     <div class="top-row" style="margin-bottom:10px">
       <strong>🔌 Connected Backend Servers</strong>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn-sm" onclick="openAddModal()">+ Add New Server</button>
+        <button class="btn-sm" onclick="openAddModal(true)">+ Add New Server</button>
         <button class="btn-ghost btn-sm" onclick="load()">↻ Refresh</button>
       </div>
     </div>
@@ -148,7 +148,7 @@ a:hover{text-decoration:underline}
   <div class="card">
     <div class="top-row" style="margin-bottom:10px">
       <strong>📁 Saved Server Configs</strong>
-      <button class="btn-sm" onclick="openAddModal()">+ Create New</button>
+      <button class="btn-sm" onclick="openAddModal(true)">+ Create New</button>
     </div>
     <div id="savedList" class="muted">No saved configs yet. Click "+ Create New" to add one.</div>
   </div>
@@ -163,11 +163,10 @@ a:hover{text-decoration:underline}
     </div>
     <div class="muted">Fill in the details below (cached in your browser) to generate connection configs &amp; save to your list:</div>
     <div class="grid">
-      <div><label>Server Name</label><input id="gName" value="Ludus Main" placeholder="e.g. Ludus Main" oninput="saveGen()"></div>
-      <div><label>Mount Path</label><input id="gMount" value="/ludus" placeholder="/ludus or /" oninput="saveGen()"></div>
-      <div><label>Relay Secret</label><input id="gSec" placeholder="RELAY_SECRET" oninput="saveGen()"></div>
-      <div><label>Backend Local Port</label><input id="gLocalPort" value="3227" placeholder="e.g. 3227" oninput="saveGen()"></div>
-      <div><label>Custom Admin Path</label><input id="gAdminPath" value="${RELAY_ADMIN_PATH}" placeholder="/_relay" oninput="saveGen()"></div>
+      <div><label>Server Name</label><input id="gName" value="" placeholder="e.g. Ludus Main" oninput="saveGen()"></div>
+      <div><label>Mount Path</label><input id="gMount" value="" placeholder="e.g. /ludus (auto-adds /)" oninput="autoSlashMount(this);saveGen()"></div>
+      <div><label>Relay Secret</label><input id="gSec" value="" placeholder="e.g. RELAY_SECRET" oninput="saveGen()"></div>
+      <div><label>Backend Local Port</label><input id="gLocalPort" value="" placeholder="e.g. 3227" oninput="saveGen()"></div>
     </div>
     <div class="tabs">
       <button type="button" class="tab active" onclick="setTab('env', this)">📄 .env</button>
@@ -190,7 +189,7 @@ a:hover{text-decoration:underline}
     </div>
     <input type="hidden" id="eOldMount">
     <div style="margin-bottom:10px"><label>Server Name</label><input id="eName" placeholder="Ludus Main"></div>
-    <div style="margin-bottom:14px"><label>Mount Path (e.g. /ludus, /bot2, or /)</label><input id="eMount" placeholder="/ludus"></div>
+    <div style="margin-bottom:14px"><label>Mount Path (e.g. /ludus, /bot2, or /)</label><input id="eMount" placeholder="/ludus" oninput="autoSlashMount(this)"></div>
     <div class="top-row">
       <button type="button" class="btn-danger btn-sm" onclick="removeBackendFromModal()">🗑️ Remove</button>
       <div style="display:flex;gap:8px">
@@ -207,7 +206,13 @@ const PROFILES_KEY = 'ludus_relay_saved_profiles_v1';
 const ADMIN_PATH = '${RELAY_ADMIN_PATH}';
 let curTab = 'env';
 function showToast(m){ const t=document.getElementById('toast'); t.textContent=m; t.style.display='block'; setTimeout(()=>t.style.display='none',2200); }
-function openAddModal(){ renderScript(); document.getElementById('addModal').classList.add('open'); }
+function openAddModal(clearFields){
+  if(clearFields){
+    gName.value=''; gMount.value=''; gSec.value=''; gLocalPort.value='';
+  }
+  renderScript();
+  document.getElementById('addModal').classList.add('open');
+}
 function closeAddModal(){ document.getElementById('addModal').classList.remove('open'); }
 function openEditModal(mount, name){
   document.getElementById('eOldMount').value = mount;
@@ -218,10 +223,14 @@ function openEditModal(mount, name){
 function closeEditModal(){ document.getElementById('editModal').classList.remove('open'); }
 function getProfiles(){ try{ return JSON.parse(localStorage.getItem(PROFILES_KEY) || '[]'); }catch(_){ return []; } }
 function setProfiles(arr){ try{ localStorage.setItem(PROFILES_KEY, JSON.stringify(arr)); }catch(_){} renderProfiles(); }
+function autoSlashMount(el){
+  const v = el.value.trim();
+  if(v && !v.startsWith('/')) el.value = '/' + v;
+}
 function saveProfile(){
   let m = '/' + (gMount.value || '').trim().replace(/^\\/+|\\/+$/g, '');
   if(!m) m = '/';
-  const item = { name: (gName.value || 'Server').trim(), mount: m, sec: gSec.value, port: gLocalPort.value || '3227', adminPath: gAdminPath.value || ADMIN_PATH };
+  const item = { name: (gName.value || 'Server').trim(), mount: m, sec: gSec.value, port: gLocalPort.value || '3227' };
   const arr = getProfiles().filter(x => x.mount !== item.mount);
   arr.unshift(item);
   setProfiles(arr);
@@ -234,7 +243,7 @@ function deleteProfile(mount){
 function loadProfile(mount){
   const p = getProfiles().find(x => x.mount === mount);
   if(!p) return;
-  gName.value = p.name; gMount.value = p.mount; gSec.value = p.sec || ''; gLocalPort.value = p.port || '3227'; gAdminPath.value = p.adminPath || ADMIN_PATH;
+  gName.value = p.name || ''; gMount.value = p.mount || ''; gSec.value = p.sec || ''; gLocalPort.value = p.port || '';
   saveGen();
   openAddModal();
 }
@@ -243,7 +252,7 @@ function renderProfiles(){
   const arr = getProfiles();
   if(!arr.length){ el.innerHTML = '<div class="muted">No saved configs yet. Click "+ Create New" to add one.</div>'; return; }
   el.innerHTML = arr.map(p => \`<div class="item">
-    <div><strong>\${p.name}</strong> • <code>\${p.mount}</code><div class="muted">Local Port: \${p.port || '3227'} • Admin: \${p.adminPath || ADMIN_PATH}</div></div>
+    <div><strong>\${p.name}</strong> • <code>\${p.mount}</code><div class="muted">Local Port: \${p.port || '3227'}</div></div>
     <div style="display:flex;gap:8px;align-items:center">
       <button class="btn-ghost btn-sm" onclick="loadProfile('\${p.mount}')">📄 Open Script</button>
       <button class="btn-danger btn-sm" onclick="deleteProfile('\${p.mount}')">🗑️ Delete</button>
@@ -253,17 +262,16 @@ function renderProfiles(){
 function restoreCache(){
   try{
     const c = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
-    if(c.name) gName.value = c.name;
-    if(c.mount) gMount.value = c.mount;
+    if(c.name !== undefined) gName.value = c.name;
+    if(c.mount !== undefined) gMount.value = c.mount;
     if(c.sec !== undefined) gSec.value = c.sec;
-    if(c.port) gLocalPort.value = c.port;
-    if(c.adminPath) gAdminPath.value = c.adminPath;
+    if(c.port !== undefined) gLocalPort.value = c.port;
   }catch(_){}
 }
 function saveGen(){
   try{
     localStorage.setItem(CACHE_KEY, JSON.stringify({
-      name: gName.value, mount: gMount.value, sec: gSec.value, port: gLocalPort.value, adminPath: gAdminPath.value
+      name: gName.value, mount: gMount.value, sec: gSec.value, port: gLocalPort.value
     }));
   }catch(_){}
   renderScript();
@@ -283,7 +291,6 @@ function renderScript(){
   const name = (gName.value || 'My Server').trim();
   const sec = (gSec.value || '<YOUR_RELAY_SECRET>').trim();
   const lport = (gLocalPort.value || '3227').trim();
-  const apath = '/' + (gAdminPath.value || '_relay').trim().replace(/^\\/+|\\/+$/g, '');
   const baseHttp = httpProto + '//' + host + (mount === '/' ? '' : mount);
   let txt = '';
   if(curTab === 'env'){
@@ -293,10 +300,7 @@ RELAY_URL=\${proto}//\${host}/_relay/connect
 RELAY_SECRET=\${sec}
 RELAY_MOUNT_PATH=\${mount}
 RELAY_NAME=\${name}
-PUBLIC_DASHBOARD_URL=\${baseHttp}
-
-# Optional on Relay Server .env:
-# RELAY_ADMIN_PATH=\${apath}\`;
+PUBLIC_DASHBOARD_URL=\${baseHttp}\`;
   } else if(curTab === 'node'){
     txt = \`// npm install ws
 const fs = require('fs');
@@ -351,9 +355,24 @@ curl \${baseHttp}/api/health
   document.getElementById('out').textContent = txt;
 }
 async function copyScript(){
-  const txt = document.getElementById('out').textContent;
-  try{ await navigator.clipboard.writeText(txt); showToast('Copied to clipboard!'); }
-  catch(_){ showToast('Select & copy from box'); }
+  const txt = document.getElementById('out').textContent || '';
+  if(navigator.clipboard && window.isSecureContext){
+    try{ await navigator.clipboard.writeText(txt); showToast('Copied to clipboard!'); return; }catch(_){}
+  }
+  try{
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if(ok){ showToast('Copied to clipboard!'); return; }
+  }catch(_){}
+  showToast('Select & copy from box');
 }
 async function saveEditBackend(){
   const oldMount = document.getElementById('eOldMount').value;
