@@ -13,6 +13,20 @@ const RELAY_ADMIN_TOKEN = (process.env.RELAY_ADMIN_TOKEN || '').trim();
 const RELAY_ADMIN_PATH = normMount(process.env.RELAY_ADMIN_PATH || '/_relay');
 
 const BACKENDS = new Map();
+const OVERRIDES_FILE = path.join(__dirname, 'relay_mounts.json');
+let MOUNT_OVERRIDES = {};
+try {
+  if (fs.existsSync(OVERRIDES_FILE)) {
+    MOUNT_OVERRIDES = JSON.parse(fs.readFileSync(OVERRIDES_FILE, 'utf8')) || {};
+  }
+} catch (_) {
+  MOUNT_OVERRIDES = {};
+}
+function saveOverrides() {
+  try {
+    fs.writeFileSync(OVERRIDES_FILE, JSON.stringify(MOUNT_OVERRIDES, null, 2));
+  } catch (_) {}
+}
 
 function normMount(raw) {
   const m = '/' + String(raw || '').trim().replace(/^\/+|\/+$/g, '');
@@ -95,7 +109,12 @@ pre{background:#020617;padding:13px;border-radius:11px;overflow:auto;font-size:1
 a{color:var(--acc);text-decoration:none;font-weight:600}
 a:hover{text-decoration:underline}
 .top-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.toast{position:fixed;bottom:18px;right:18px;background:#0f172a;border:1px solid var(--acc);color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:700;display:none;z-index:99}
+.toast{position:fixed;bottom:18px;right:18px;background:#0f172a;border:1px solid var(--acc);color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:700;display:none;z-index:200}
+.modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(6px);display:none;place-items:center;padding:16px;z-index:150}
+.modal-bg.open{display:grid}
+.modal{width:min(760px,100%);max-height:90vh;overflow:auto;background:#0b1222;border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.7)}
+.btn-danger{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.45);color:#fca5a5}
+.btn-sm{padding:6px 11px;font-size:12px;border-radius:8px}
 </style>
 </head>
 <body>
@@ -118,14 +137,31 @@ a:hover{text-decoration:underline}
   <div class="card">
     <div class="top-row" style="margin-bottom:10px">
       <strong>🔌 Connected Backend Servers</strong>
-      <button class="btn-ghost" onclick="load()">↻ Refresh</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-sm" onclick="openAddModal()">+ Add New Server</button>
+        <button class="btn-ghost btn-sm" onclick="load()">↻ Refresh</button>
+      </div>
     </div>
     <div id="list" class="muted">Loading backends...</div>
   </div>
 
   <div class="card">
-    <strong>🛠️ Connect a New Server — Config &amp; Demo Scripts</strong>
-    <div class="muted">Fill in the boxes below (auto-cached in your browser) to generate ready-to-run connection configs &amp; demo scripts:</div>
+    <div class="top-row" style="margin-bottom:10px">
+      <strong>📁 Saved Server Configs</strong>
+      <button class="btn-sm" onclick="openAddModal()">+ Create New</button>
+    </div>
+    <div id="savedList" class="muted">No saved configs yet. Click "+ Create New" to add one.</div>
+  </div>
+</div>
+
+<!-- ADD / CREATE NEW SERVER MODAL -->
+<div id="addModal" class="modal-bg" onclick="if(event.target===this)closeAddModal()">
+  <div class="modal">
+    <div class="top-row" style="margin-bottom:10px">
+      <strong>🛠️ Add / Create New Server Connection</strong>
+      <button class="btn-ghost btn-sm" onclick="closeAddModal()">✕ Close</button>
+    </div>
+    <div class="muted">Fill in the details below (cached in your browser) to generate connection configs &amp; save to your list:</div>
     <div class="grid">
       <div><label>Server Name</label><input id="gName" value="Ludus Main" placeholder="e.g. Ludus Main" oninput="saveGen()"></div>
       <div><label>Mount Path</label><input id="gMount" value="/ludus" placeholder="/ludus or /" oninput="saveGen()"></div>
@@ -134,20 +170,86 @@ a:hover{text-decoration:underline}
       <div><label>Custom Admin Path</label><input id="gAdminPath" value="${RELAY_ADMIN_PATH}" placeholder="/_relay" oninput="saveGen()"></div>
     </div>
     <div class="tabs">
-      <button type="button" class="tab active" onclick="setTab('env', this)">📄 .env (Ludus Notifier)</button>
-      <button type="button" class="tab" onclick="setTab('node', this)">🟩 Node.js Demo</button>
-      <button type="button" class="tab" onclick="setTab('python', this)">🐍 Python Demo</button>
-      <button type="button" class="tab" onclick="setTab('curl', this)">🧪 Test Commands</button>
-      <button type="button" style="margin-left:auto" onclick="copyScript()">📋 Copy Script</button>
+      <button type="button" class="tab active" onclick="setTab('env', this)">📄 .env</button>
+      <button type="button" class="tab" onclick="setTab('node', this)">🟩 Node.js</button>
+      <button type="button" class="tab" onclick="setTab('python', this)">🐍 Python</button>
+      <button type="button" class="tab" onclick="setTab('curl', this)">🧪 Test</button>
+      <button type="button" class="btn-sm" style="margin-left:auto" onclick="saveProfile()">💾 Save Config</button>
+      <button type="button" class="btn-sm" onclick="copyScript()">📋 Copy Script</button>
     </div>
     <pre id="out"></pre>
+  </div>
+</div>
+
+<!-- EDIT CONNECTED BACKEND MODAL -->
+<div id="editModal" class="modal-bg" onclick="if(event.target===this)closeEditModal()">
+  <div class="modal" style="max-width:460px">
+    <div class="top-row" style="margin-bottom:10px">
+      <strong>✏️ Edit Connected Backend</strong>
+      <button class="btn-ghost btn-sm" onclick="closeEditModal()">✕ Close</button>
+    </div>
+    <input type="hidden" id="eOldMount">
+    <div style="margin-bottom:10px"><label>Server Name</label><input id="eName" placeholder="Ludus Main"></div>
+    <div style="margin-bottom:14px"><label>Mount Path (e.g. /ludus, /bot2, or /)</label><input id="eMount" placeholder="/ludus"></div>
+    <div class="top-row">
+      <button type="button" class="btn-danger btn-sm" onclick="removeBackendFromModal()">🗑️ Remove</button>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn-ghost btn-sm" onclick="closeEditModal()">Cancel</button>
+        <button type="button" class="btn-sm" onclick="saveEditBackend()">💾 Save &amp; Refresh</button>
+      </div>
+    </div>
   </div>
 </div>
 <div id="toast" class="toast"></div>
 <script>
 const CACHE_KEY = 'ludus_relay_ui_cache_v1';
+const PROFILES_KEY = 'ludus_relay_saved_profiles_v1';
+const ADMIN_PATH = '${RELAY_ADMIN_PATH}';
 let curTab = 'env';
 function showToast(m){ const t=document.getElementById('toast'); t.textContent=m; t.style.display='block'; setTimeout(()=>t.style.display='none',2200); }
+function openAddModal(){ renderScript(); document.getElementById('addModal').classList.add('open'); }
+function closeAddModal(){ document.getElementById('addModal').classList.remove('open'); }
+function openEditModal(mount, name){
+  document.getElementById('eOldMount').value = mount;
+  document.getElementById('eMount').value = mount;
+  document.getElementById('eName').value = name;
+  document.getElementById('editModal').classList.add('open');
+}
+function closeEditModal(){ document.getElementById('editModal').classList.remove('open'); }
+function getProfiles(){ try{ return JSON.parse(localStorage.getItem(PROFILES_KEY) || '[]'); }catch(_){ return []; } }
+function setProfiles(arr){ try{ localStorage.setItem(PROFILES_KEY, JSON.stringify(arr)); }catch(_){} renderProfiles(); }
+function saveProfile(){
+  let m = '/' + (gMount.value || '').trim().replace(/^\\/+|\\/+$/g, '');
+  if(!m) m = '/';
+  const item = { name: (gName.value || 'Server').trim(), mount: m, sec: gSec.value, port: gLocalPort.value || '3227', adminPath: gAdminPath.value || ADMIN_PATH };
+  const arr = getProfiles().filter(x => x.mount !== item.mount);
+  arr.unshift(item);
+  setProfiles(arr);
+  showToast('Saved config for ' + item.mount);
+}
+function deleteProfile(mount){
+  setProfiles(getProfiles().filter(x => x.mount !== mount));
+  showToast('Removed saved config ' + mount);
+}
+function loadProfile(mount){
+  const p = getProfiles().find(x => x.mount === mount);
+  if(!p) return;
+  gName.value = p.name; gMount.value = p.mount; gSec.value = p.sec || ''; gLocalPort.value = p.port || '3227'; gAdminPath.value = p.adminPath || ADMIN_PATH;
+  saveGen();
+  openAddModal();
+}
+function renderProfiles(){
+  const el = document.getElementById('savedList');
+  const arr = getProfiles();
+  if(!arr.length){ el.innerHTML = '<div class="muted">No saved configs yet. Click "+ Create New" to add one.</div>'; return; }
+  el.innerHTML = arr.map(p => \`<div class="item">
+    <div><strong>\${p.name}</strong> • <code>\${p.mount}</code><div class="muted">Local Port: \${p.port || '3227'} • Admin: \${p.adminPath || ADMIN_PATH}</div></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn-ghost btn-sm" onclick="loadProfile('\${p.mount}')">📄 Open Script</button>
+      <button class="btn-danger btn-sm" onclick="deleteProfile('\${p.mount}')">🗑️ Delete</button>
+    </div>
+  </div>\`).join('');
+}
 function restoreCache(){
   try{
     const c = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
@@ -253,30 +355,61 @@ async function copyScript(){
   try{ await navigator.clipboard.writeText(txt); showToast('Copied to clipboard!'); }
   catch(_){ showToast('Select & copy from box'); }
 }
+async function saveEditBackend(){
+  const oldMount = document.getElementById('eOldMount').value;
+  const newMount = document.getElementById('eMount').value.trim();
+  const name = document.getElementById('eName').value.trim();
+  const r = await fetch(ADMIN_PATH + '/api/backends/update', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ old_mount: oldMount, new_mount: newMount, name })
+  });
+  const d = await r.json();
+  if(!d.ok){ showToast(d.error || 'Failed to update'); return; }
+  closeEditModal();
+  showToast('Updated path to ' + d.mount);
+  await load();
+}
+async function removeBackend(mount){
+  if(!confirm('Disconnect and remove backend at ' + mount + '?')) return;
+  const r = await fetch(ADMIN_PATH + '/api/backends/remove', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ mount })
+  });
+  const d = await r.json();
+  if(d.ok){ showToast('Removed ' + mount); await load(); }
+}
+async function removeBackendFromModal(){
+  const m = document.getElementById('eOldMount').value;
+  closeEditModal();
+  await removeBackend(m);
+}
 async function load(){
   document.getElementById('rHost').textContent = location.host;
   try{
-    const r = await fetch('/_relay/status');
+    const r = await fetch(ADMIN_PATH + '/status');
     const d = await r.json();
     document.getElementById('rCount').textContent = d.backends.length;
     const list = document.getElementById('list');
-    if(!d.backends.length){ list.innerHTML = '<div class="muted">No backend servers connected yet. Use the generator below to connect one!</div>'; return; }
+    if(!d.backends.length){ list.innerHTML = '<div class="muted">No backend servers connected yet. Click "+ Add New Server" above to connect one!</div>'; return; }
     list.innerHTML = d.backends.map(b => {
       const href = b.mount === '/' ? '/' : b.mount + '/';
+      const safeName = String(b.name || '').replace(/'/g, "\\\\'");
       return \`<div class="item">
         <div>
           <strong>\${b.name}</strong> • <a href="\${href}" target="_blank">\${b.mount}</a>
           <div class="muted">From \${b.remote_ip} • Uptime \${b.uptime_sec}s • \${b.requests_total} reqs • \${b.bytes_str || ''}</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <a href="\${href}" target="_blank">Open App ↗</a>
+          <button class="btn-ghost btn-sm" onclick="openEditModal('\${b.mount}', '\${safeName}')">✏️ Edit</button>
+          <button class="btn-danger btn-sm" onclick="removeBackend('\${b.mount}')">🗑️ Remove</button>
           <span class="badge"><span class="dot"></span>ONLINE</span>
         </div>
       </div>\`;
     }).join('');
   }catch(e){ document.getElementById('list').textContent = 'Admin token required or relay offline'; }
 }
-restoreCache(); renderScript(); load(); setInterval(load, 5000);
+restoreCache(); renderProfiles(); renderScript(); load(); setInterval(load, 5000);
 </script>
 </body>
 </html>`;
@@ -315,6 +448,44 @@ const server = http.createServer((req, res) => {
   if (u.pathname === RELAY_ADMIN_PATH || u.pathname === `${RELAY_ADMIN_PATH}/`) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(DASHBOARD_HTML);
+  }
+  if (req.method === 'POST' && (u.pathname === `${RELAY_ADMIN_PATH}/api/backends/update` || u.pathname === `${RELAY_ADMIN_PATH}/api/backends/remove`)) {
+    const bodyChunks = [];
+    req.on('data', (c) => bodyChunks.push(c));
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(bodyChunks).toString('utf8') || '{}'); } catch (_) {}
+      res.setHeader('Content-Type', 'application/json');
+      if (u.pathname.endsWith('/update')) {
+        const oldMount = normMount(body.old_mount || '');
+        const newMount = normMount(body.new_mount || oldMount);
+        const newName = String(body.name || '').trim();
+        const b = BACKENDS.get(oldMount);
+        if (!b) { res.writeHead(404); return res.end(JSON.stringify({ ok: false, error: 'Backend not found' })); }
+        if (newMount !== oldMount && BACKENDS.has(newMount)) {
+          res.writeHead(409); return res.end(JSON.stringify({ ok: false, error: `Mount ${newMount} already in use` }));
+        }
+        BACKENDS.delete(oldMount);
+        b.mount = newMount;
+        if (newName) b.name = newName;
+        BACKENDS.set(newMount, b);
+        MOUNT_OVERRIDES[b.origMount || oldMount] = { mount: newMount, name: b.name };
+        saveOverrides();
+        res.writeHead(200);
+        return res.end(JSON.stringify({ ok: true, mount: b.mount, name: b.name }));
+      }
+      const rmMount = normMount(body.mount || '');
+      const b = BACKENDS.get(rmMount);
+      if (b) {
+        BACKENDS.delete(rmMount);
+        delete MOUNT_OVERRIDES[b.origMount || rmMount];
+        saveOverrides();
+        try { b.ws.close(4002, 'Removed by admin'); } catch (_) {}
+      }
+      res.writeHead(200);
+      return res.end(JSON.stringify({ ok: true }));
+    });
+    return;
   }
 
   const { backend, strippedPath, mount } = matchBackend(u, req.headers);
@@ -389,14 +560,18 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
-    const mount = normMount(req.headers['x-relay-mount'] || u.searchParams.get('mount') || '/');
-    const name = String(req.headers['x-relay-name'] || u.searchParams.get('name') || mount).trim();
+    const origMount = normMount(req.headers['x-relay-mount'] || u.searchParams.get('mount') || '/');
+    const origName = String(req.headers['x-relay-name'] || u.searchParams.get('name') || origMount).trim();
+    const ov = MOUNT_OVERRIDES[origMount] || {};
+    const mount = normMount(ov.mount || origMount);
+    const name = String(ov.name || origName).trim();
     const old = BACKENDS.get(mount);
     if (old && old.ws && old.ws.readyState === 1) {
       try { old.ws.close(4001, 'Replaced'); } catch (_) {}
     }
     const backend = {
       mount,
+      origMount,
       name,
       ws,
       remoteIp: req.socket.remoteAddress || '',
@@ -452,7 +627,7 @@ server.on('upgrade', (req, socket, head) => {
     });
 
     ws.on('close', () => {
-      if (BACKENDS.get(mount) === backend) BACKENDS.delete(mount);
+      if (BACKENDS.get(backend.mount) === backend) BACKENDS.delete(backend.mount);
       for (const item of backend.pending.values()) {
         clearTimeout(item.timer);
         try {
@@ -461,7 +636,7 @@ server.on('upgrade', (req, socket, head) => {
         } catch (_) {}
       }
       backend.pending.clear();
-      console.log(`[relay] Disconnected backend '${name}' at mount '${mount}'`);
+      console.log(`[relay] Disconnected backend '${backend.name}' at mount '${backend.mount}'`);
     });
   });
 });
