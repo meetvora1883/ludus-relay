@@ -1,4 +1,6 @@
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { URL } = require('url');
@@ -105,7 +107,7 @@ a:hover{text-decoration:underline}
     </div>
     <div class="grid" style="margin-top:12px">
       <div class="item" style="margin:0"><div><div class="muted">Relay Endpoint</div><strong id="rHost">—</strong></div></div>
-      <div class="item" style="margin:0"><div><div class="muted">Dashboard Paths</div><strong><code>/</code> &amp; <code>${RELAY_ADMIN_PATH}</code></strong></div></div>
+      <div class="item" style="margin:0"><div><div class="muted">Dashboard Path</div><strong><code>${RELAY_ADMIN_PATH}</code></strong></div></div>
       <div class="item" style="margin:0"><div><div class="muted">Connected Backends</div><strong id="rCount">0</strong></div></div>
     </div>
   </div>
@@ -192,6 +194,8 @@ PUBLIC_DASHBOARD_URL=\${baseHttp}
 # RELAY_ADMIN_PATH=\${apath}\`;
   } else if(curTab === 'node'){
     txt = \`// npm install ws
+const fs = require('fs');
+const path = require('path');
 const http = require('http');
 const WebSocket = require('ws');
 const ws = new WebSocket('\${proto}//\${host}/_relay/connect', {
@@ -274,9 +278,17 @@ restoreCache(); renderScript(); load(); setInterval(load, 5000);
 </body>
 </html>`;
 
+function render404Html() {
+  try {
+    return fs.readFileSync(path.join(__dirname, '404.html'), 'utf8');
+  } catch {
+    return '<!doctype html><html><body><h1>404 Not Found</h1></body></html>';
+  }
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  if (u.pathname === '/_relay/status' || u.pathname === `${RELAY_ADMIN_PATH}/status`) {
+  if (u.pathname === `${RELAY_ADMIN_PATH}/status`) {
     if (RELAY_ADMIN_TOKEN) {
       const tok = req.headers['x-relay-admin'] || u.searchParams.get('token') || '';
       if (tok !== RELAY_ADMIN_TOKEN) {
@@ -297,19 +309,15 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, port: PORT, admin_path: RELAY_ADMIN_PATH, backends }));
   }
-  if (u.pathname === '/_relay' || u.pathname === '/_relay/' || u.pathname === RELAY_ADMIN_PATH || u.pathname === `${RELAY_ADMIN_PATH}/`) {
+  if (u.pathname === RELAY_ADMIN_PATH || u.pathname === `${RELAY_ADMIN_PATH}/`) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(DASHBOARD_HTML);
   }
 
   const { backend, strippedPath, mount } = matchBackend(u, req.headers);
   if (!backend || backend.ws.readyState !== 1) {
-    if (u.pathname === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(DASHBOARD_HTML);
-    }
-    res.writeHead(502, { 'Content-Type': 'text/plain' });
-    return res.end(`No backend connected for path '${u.pathname}'. Open ${RELAY_ADMIN_PATH} for status.`);
+    res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(render404Html());
   }
 
   const chunks = [];
@@ -456,5 +464,5 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[relay] Multi-Path Reverse Relay listening on http://${HOST}:${PORT}/ (Dashboard: / & ${RELAY_ADMIN_PATH})`);
+  console.log(`[relay] Multi-Path Reverse Relay listening on http://${HOST}:${PORT}/ (Dashboard: ${RELAY_ADMIN_PATH})`);
 });

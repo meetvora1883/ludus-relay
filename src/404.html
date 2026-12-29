@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>404 — Route Not Found</title>
+<style>
+:root{--night:#0b1224;--deep:#050811;--paper:#eef2ff;--ink:#151b33;--stamp:#ef4444;--accent:#38bdf8;--gold:#f59e0b}
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:grid;place-items:center;padding:24px;overflow:hidden;color:var(--paper);font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(circle at 50% 25%,var(--night),var(--deep) 72%)}
+canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+main{position:relative;text-align:center;max-width:440px;width:100%;z-index:1}
+.stage{perspective:900px}
+.bill{position:relative;margin:0 auto 28px;width:min(320px,100%);padding:26px 24px 30px;background:var(--paper);color:var(--ink);text-align:left;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border-radius:10px;box-shadow:0 30px 65px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.12);transition:transform .15s ease-out;animation:drop .8s cubic-bezier(.2,.9,.3,1.2) both;user-select:none}
+.bill b{display:flex;justify-content:space-between;align-items:center;font-size:14px;border-bottom:2px double var(--ink);padding-bottom:8px;margin-bottom:12px;letter-spacing:.03em}
+.bill .dot{width:8px;height:8px;border-radius:50%;background:var(--stamp);box-shadow:0 0 8px var(--stamp)}
+.path{font-size:12px;word-break:break-all;margin-bottom:12px;padding:6px 8px;border-radius:6px;background:rgba(21,27,51,.07)}
+.meta{font-size:11px;opacity:.7;margin-bottom:10px}
+.line{height:6px;margin:8px 0;border-radius:4px;background:rgba(21,27,51,.15);transform-origin:left;animation:write .5s ease-out both}
+.line:nth-of-type(1){animation-delay:.65s}.line:nth-of-type(2){width:82%;animation-delay:.8s}.line:nth-of-type(3){width:62%;animation-delay:.95s}
+.stamp{position:absolute;right:-10px;bottom:-12px;padding:2px 16px;border:5px solid var(--stamp);border-radius:10px;color:var(--stamp);font:900 48px/1.15 Impact,system-ui,sans-serif;letter-spacing:3px;background:rgba(238,242,255,.92);animation:stamp .45s 1.25s cubic-bezier(.6,0,1,.6) both}
+.shake{animation:shake .35s}
+h1{font:800 clamp(24px,6vw,32px)/1.2 system-ui,sans-serif;margin-bottom:8px;letter-spacing:-.02em}
+p{color:#94a3b8;font-size:14px;margin-bottom:22px}
+.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+button{display:inline-flex;align-items:center;gap:6px;padding:10px 18px;border-radius:10px;border:1px solid rgba(56,189,248,.45);background:rgba(56,189,248,.14);color:#e0f2fe;font:600 14px system-ui,sans-serif;cursor:pointer;transition:transform .12s,background .15s}
+button:hover{background:rgba(56,189,248,.24);transform:translateY(-1px)}
+button.secondary{border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.1);color:#fde68a}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@keyframes drop{from{opacity:0;transform:translateY(-70vh) rotate(-18deg)}to{opacity:1;transform:rotate(-2deg)}}
+@keyframes write{from{transform:scaleX(0)}}
+@keyframes stamp{from{opacity:0;transform:scale(3.5) rotate(-30deg)}to{opacity:1;transform:scale(1) rotate(-12deg)}}
+@keyframes shake{25%{transform:translate(-7px,4px)}60%{transform:translate(5px,-3px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.stamp{transform:rotate(-12deg)}canvas{display:none}}
+</style>
+</head>
+<body>
+<canvas aria-hidden="true"></canvas>
+<main>
+  <div class="stage">
+    <div class="bill" title="Click to re-stamp">
+      <b><span>DIRECTIVE #404</span><span class="dot"></span></b>
+      <div class="path" id="path"></div>
+      <div class="meta" id="meta"></div>
+      <div class="line"></div><div class="line"></div><div class="line"></div>
+      <div class="stamp">404</div>
+    </div>
+  </div>
+  <h1>Destination Unreachable</h1>
+  <p>The requested route is not registered on this gateway or no upstream service is mapped to this path.</p>
+  <div class="actions">
+    <button type="button" id="back">← Previous Page</button>
+    <button type="button" class="secondary" id="restamp">↻ Re-Verify Route</button>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+$('#path').textContent = 'PATH: ' + (location.pathname || '/').slice(0, 96);
+$('#meta').textContent = 'STATUS: 404 NOT FOUND • ' + new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+$('#back').onclick = () => { if (history.length > 1) history.back(); else location.reload(); };
+const triggerStamp = () => {
+  for (const [el, cls] of [[$('.stamp'), null], [$('main'), 'shake']]) {
+    if (cls) el.classList.remove(cls); else el.style.animation = 'none';
+    void el.offsetWidth;
+    if (cls) el.classList.add(cls); else el.style.animation = 'stamp .4s cubic-bezier(.6,0,1,.6) both';
+  }
+};
+$('#restamp').onclick = triggerStamp;
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const bill = $('.bill'), c = $('canvas'), x = c.getContext('2d');
+  setTimeout(() => $('main').classList.add('shake'), 1700);
+  bill.style.cursor = 'pointer';
+  bill.addEventListener('click', triggerStamp);
+  bill.addEventListener('animationend', e => { if (e.animationName === 'drop') bill.style.animation = 'none'; });
+  addEventListener('pointermove', e => {
+    bill.style.transform = `rotateY(${(e.clientX / innerWidth - .5) * 20}deg) rotateX(${(.5 - e.clientY / innerHeight) * 16}deg)`;
+  });
+  const resize = () => { c.width = innerWidth; c.height = innerHeight; };
+  addEventListener('resize', resize); resize();
+  const bits = Array.from({ length: 48 }, () => ({ x: Math.random(), y: Math.random(), s: 2 + Math.random() * 4, v: .0004 + Math.random() * .0012, gold: Math.random() > .5 }));
+  (function draw(t) {
+    x.clearRect(0, 0, c.width, c.height);
+    for (const b of bits) {
+      b.y = (b.y + b.v) % 1;
+      x.fillStyle = b.gold ? 'rgba(245,158,11,.28)' : 'rgba(56,189,248,.28)';
+      x.fillRect(b.x * c.width + Math.sin(t / 900 + b.s) * 14, b.y * c.height, b.s, b.s * 1.4);
+    }
+    requestAnimationFrame(draw);
+  })(0);
+}
+</script>
+</body>
+</html>
