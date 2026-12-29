@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Server Offline — {{SERVER_NAME}}</title>
+  <style>
+    :root {
+      --bg: #040711;
+      --card: rgba(11, 18, 34, 0.92);
+      --line: rgba(245, 158, 11, 0.28);
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --ok: #10b981;
+      --acc: #38bdf8;
+      --txt: #f1f5f9;
+      --mut: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(245, 158, 11, 0.12), transparent 45%),
+        radial-gradient(circle at 80% 90%, rgba(56, 189, 248, 0.1), transparent 45%),
+        var(--bg);
+      color: var(--txt);
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+    .card {
+      width: min(520px, 100%);
+      background: var(--card);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 28px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      animation: fadeUp 0.35s ease both;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.4); opacity: 0.45; }
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+      margin-bottom: 14px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--err);
+      animation: pulse 1.5s infinite;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      color: var(--mut);
+      font-size: 14px;
+      line-height: 1.55;
+      margin: 0 0 18px;
+    }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .meta-box {
+      background: rgba(2, 6, 23, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .meta-lbl {
+      font-size: 11px;
+      color: var(--mut);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 3px;
+    }
+    .meta-val {
+      font-size: 13.5px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    .progress-wrap {
+      background: rgba(2, 6, 23, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 999px;
+      height: 6px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--warn), var(--acc));
+      transition: width 0.25s linear;
+    }
+    .probe-txt {
+      font-size: 12.5px;
+      color: var(--mut);
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    button, a.btn {
+      flex: 1;
+      min-width: 140px;
+      padding: 11px 14px;
+      border-radius: 11px;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+    }
+    a.btn-ghost {
+      background: rgba(15, 23, 42, 0.9);
+      border-color: rgba(148, 163, 184, 0.28);
+      color: var(--txt);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="status-pill"><span class="dot"></span>MAIN SERVER OFFLINE</div>
+    <h1>{{SERVER_NAME}} is restarting or offline</h1>
+    <p class="sub">
+      The relay tunnel is online, but the backend server mounted at <code>{{MOUNT_PATH}}</code> is currently disconnected.
+      This page will automatically reconnect as soon as it comes back online.
+    </p>
+    <div class="meta">
+      <div class="meta-box">
+        <div class="meta-lbl">Mount Path</div>
+        <div class="meta-val">{{MOUNT_PATH}}</div>
+      </div>
+      <div class="meta-box">
+        <div class="meta-lbl">Last Seen</div>
+        <div class="meta-val" id="lastSeenVal">{{LAST_SEEN}}</div>
+      </div>
+    </div>
+    <div class="progress-wrap"><div class="progress-bar" id="probeBar"></div></div>
+    <div class="probe-txt">
+      <span id="probeStatus">Checking backend tunnel...</span>
+      <span id="probeTimer">3s</span>
+    </div>
+    <div class="actions">
+      <button type="button" onclick="checkNow()">↻ Retry Now</button>
+      <a class="btn btn-ghost" href="{{ADMIN_PATH}}">Relay Dashboard</a>
+    </div>
+  </div>
+  <script>
+    const MOUNT = {{MOUNT_JSON}};
+    const ADMIN = {{ADMIN_JSON}};
+    let sec = 3;
+    let busy = false;
+    function tick() {
+      const bar = document.getElementById('probeBar');
+      const tm = document.getElementById('probeTimer');
+      sec -= 1;
+      if (bar) bar.style.width = `${Math.min(100, Math.round(((3 - Math.max(0, sec)) / 3) * 100))}%`;
+      if (tm) tm.textContent = `${Math.max(0, sec)}s`;
+      if (sec <= 0) checkNow();
+    }
+    async function checkNow() {
+      if (busy) return;
+      busy = true;
+      const st = document.getElementById('probeStatus');
+      if (st) st.textContent = 'Pinging relay tunnel...';
+      try {
+        const res = await fetch(ADMIN + '/status', { cache: 'no-store' });
+        const d = await res.json();
+        const found = (d.backends || []).find((b) => b.mount === MOUNT);
+        if (found) {
+          if (st) st.textContent = 'Backend is back online! Reloading...';
+          window.location.reload();
+          return;
+        }
+        if (st) st.textContent = 'Still waiting for main server...';
+      } catch (_) {
+        if (st) st.textContent = 'Relay check failed — retrying...';
+      } finally {
+        sec = 3;
+        busy = false;
+      }
+    }
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>

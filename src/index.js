@@ -13,11 +13,16 @@ const RELAY_ADMIN_TOKEN = (process.env.RELAY_ADMIN_TOKEN || '').trim();
 const RELAY_ADMIN_PATH = normMount(process.env.RELAY_ADMIN_PATH || '/_relay');
 
 const BACKENDS = new Map();
+const KNOWN_MOUNTS = new Map();
 const OVERRIDES_FILE = path.join(__dirname, 'relay_mounts.json');
 let MOUNT_OVERRIDES = {};
 try {
   if (fs.existsSync(OVERRIDES_FILE)) {
     MOUNT_OVERRIDES = JSON.parse(fs.readFileSync(OVERRIDES_FILE, 'utf8')) || {};
+    for (const [origM, ov] of Object.entries(MOUNT_OVERRIDES)) {
+      const m = normMount((ov && ov.mount) || origM);
+      KNOWN_MOUNTS.set(m, { mount: m, name: (ov && ov.name) || m, lastSeenTs: Number(ov && ov.lastSeenTs) || 0 });
+    }
   }
 } catch (_) {
   MOUNT_OVERRIDES = {};
@@ -441,6 +446,34 @@ function render404Html() {
   }
 }
 
+function matchKnownOfflineMount(pathname) {
+  const p = pathname || '/';
+  const prefixes = [...KNOWN_MOUNTS.keys()].filter((k) => k !== '/').sort((a, b) => b.length - a.length);
+  for (const pref of prefixes) {
+    if (p === pref || p.startsWith(pref + '/')) return KNOWN_MOUNTS.get(pref);
+  }
+  return KNOWN_MOUNTS.get('/') || null;
+}
+
+function renderOfflineHtml(info) {
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const lastStr = info.lastSeenTs
+    ? `${Math.max(0, Math.floor(Date.now() / 1000) - info.lastSeenTs)}s ago`
+    : 'Recently';
+  try {
+    let tpl = fs.readFileSync(path.join(__dirname, 'offline.html'), 'utf8');
+    return tpl
+      .replace(/\{\{SERVER_NAME\}\}/g, esc(info.name || 'Main Server'))
+      .replace(/\{\{MOUNT_PATH\}\}/g, esc(info.mount || '/'))
+      .replace(/\{\{LAST_SEEN\}\}/g, esc(lastStr))
+      .replace(/\{\{ADMIN_PATH\}\}/g, esc(RELAY_ADMIN_PATH))
+      .replace(/\{\{MOUNT_JSON\}\}/g, JSON.stringify(info.mount || '/'))
+      .replace(/\{\{ADMIN_JSON\}\}/g, JSON.stringify(RELAY_ADMIN_PATH));
+  } catch {
+    return `<!doctype html><html><body><h1>${esc(info.name || 'Server')} is offline</h1></body></html>`;
+  }
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   if (u.pathname === `${RELAY_ADMIN_PATH}/status`) {
@@ -509,6 +542,16 @@ const server = http.createServer((req, res) => {
 
   const { backend, strippedPath, mount } = matchBackend(u, req.headers);
   if (!backend || backend.ws.readyState !== 1) {
+    const offlineInfo = matchKnownOfflineMount(u.pathname);
+    if (offlineInfo) {
+      const accept = String(req.headers.accept || '').toLowerCase();
+      if (u.pathname.includes('/api/') || (!accept.includes('text/html') && accept.includes('application/json'))) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, offline: true, mount: offlineInfo.mount, name: offlineInfo.name, detail: 'Main server is currently offline' }));
+      }
+      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderOfflineHtml(offlineInfo));
+    }
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(render404Html());
   }
@@ -600,6 +643,9 @@ server.on('upgrade', (req, socket, head) => {
       pending: new Map(),
     };
     BACKENDS.set(mount, backend);
+    KNOWN_MOUNTS.set(mount, { mount, name, lastSeenTs: Math.floor(Date.now() / 1000) });
+    MOUNT_OVERRIDES[origMount] = { ...(MOUNT_OVERRIDES[origMount] || {}), mount, name, lastSeenTs: Math.floor(Date.now() / 1000) };
+    saveOverrides();
     console.log(`[relay] Connected backend '${name}' at mount '${mount}' from ${backend.remoteIp}`);
 
     ws.on('message', (raw) => {
@@ -647,6 +693,12 @@ server.on('upgrade', (req, socket, head) => {
 
     ws.on('close', () => {
       if (BACKENDS.get(backend.mount) === backend) BACKENDS.delete(backend.mount);
+      const nowSec = Math.floor(Date.now() / 1000);
+      KNOWN_MOUNTS.set(backend.mount, { mount: backend.mount, name: backend.name, lastSeenTs: nowSec });
+      if (MOUNT_OVERRIDES[backend.origMount || backend.mount]) {
+        MOUNT_OVERRIDES[backend.origMount || backend.mount].lastSeenTs = nowSec;
+        saveOverrides();
+      }
       for (const item of backend.pending.values()) {
         clearTimeout(item.timer);
         try {
